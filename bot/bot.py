@@ -113,24 +113,25 @@ def summary_pages(rec: Record) -> list[discord.Embed]:
     e.add_field(name="Reports",
                 value=f"first {rec.first_report} · last {rec.last_report} · changed {rec.changed_report}",
                 inline=False)
+    if rec.added_at:
+        e.add_field(name="Added to database", value=f"{rec.added_at} UTC", inline=False)
     return [e]
 
 
 def calibre_pages(rec: Record) -> list[discord.Embed]:
+    # Plain text instead of a code-block table: Discord fixes the embed width and code blocks
+    # wrap mid-column, while normal text reflows cleanly on desktop and mobile.
     blocks = []
     for c in rec.calibres:
-        line = (f"{c['sub']:<3} {clip(c['calibre'], 26):<26} {c['shots'] or '':>4} "
-                f"{(c['barrel_mm'] or '') + 'mm':>7}  {c['legal_classification'] or ''}")
-        extra = " · ".join(x for x in (c["legal_authority"], c["level"], c["barrel_type_code"]) if x)
-        blocks.append(line + ("\n    " + clip(extra, 160) if extra else ""))
+        facts = [f"{c['shots']} shot{'' if str(c['shots']) == '1' else 's'}" if c["shots"] else "",
+                 f"{c['barrel_mm']}mm barrel" if c["barrel_mm"] else "", esc(c["legal_classification"] or "")]
+        line = f"**#{c['sub']} {esc(clip(c['calibre'], 60))}** · " + " · ".join(x for x in facts if x)
+        extra = " · ".join(esc(x) for x in (c["legal_authority"], c["level"], c["barrel_type_code"]) if x)
+        blocks.append(line.rstrip(" ·") + ("\n-# " + clip(extra, 300) if extra else ""))
     if not blocks:
         return [record_embed(rec, "Calibre, Shots and Barrel Length", "*No Data*")]
-    head = f"{'#':<3} {'Calibre':<26} {'Shot':>4} {'Barrel':>7}  Class"
-    pages = []
-    for i in range(0, len(blocks), 12):
-        body = "\n".join(blocks[i:i + 12])
-        pages.append(record_embed(rec, "Calibre, Shots and Barrel Length", f"```\n{head}\n{body}\n```"))
-    return pages
+    return [record_embed(rec, "Calibre, Shots and Barrel Length", "\n".join(blocks[i:i + 12]))
+            for i in range(0, len(blocks), 12)]
 
 
 def notes_pages(rec: Record) -> list[discord.Embed]:
@@ -174,9 +175,9 @@ def history_pages(rec: Record) -> list[discord.Embed]:
     for h in rec.history:
         s = f"`{h['valid_as_of']}` **{h['kind']}**"
         if h["field"]:
-            s += f" {h['field']}"
+            s += f" · {field_label(h['field'])}"
         if h["kind"] == "modified" and (h["old_value"] or h["new_value"]):
-            s += f": {esc(clip(h['old_value'], 300))} → {esc(clip(h['new_value'], 300))}"
+            s += "".join(f"\n> {d}" for d in change_detail(h["field"], h["old_value"], h["new_value"], 300))
         lines.append(s)
     if not lines:
         lines = ["*No changes recorded since this FRN was first imported.*"]
@@ -190,7 +191,7 @@ def attachment_name(img: Image) -> str:
 def summary_with_images(rec: Record, images: list[Image]) -> list[discord.Embed]:
     if not images:
         e = summary_pages(rec)[0]
-        e.add_field(name="📷 No image yet",
+        e.add_field(name="No image yet",
                     value=f"Have a photo of this firearm? It helps others identify it, so please add it"
                           f" with `/image add frn:{rec.frn}`.",
                     inline=False)
@@ -199,13 +200,11 @@ def summary_with_images(rec: Record, images: list[Image]) -> list[discord.Embed]
     for i, img in enumerate(images, 1):
         e = summary_pages(rec)[0]
         meta = []
-        if img.added_by:
-            meta.append(f"added by <@{img.added_by}>")
         if img.added_at:
-            meta.append(f"on {img.added_at[:10]}")
+            meta.append(f"added {img.added_at[:10]}")
         meta.append(f"`{img.name}`")
         value = (f"**{esc(img.caption)}**\n" if img.caption else "") + " · ".join(meta)
-        e.add_field(name=f"📷 Image {i} of {len(images)}", value=clip(value, 1024), inline=False)
+        e.add_field(name=f"Image {i} of {len(images)}", value=clip(value, 1024), inline=False)
         e.set_image(url=f"attachment://{attachment_name(img)}")
         pages.append(e)
     return pages
@@ -296,8 +295,6 @@ class RecordView(OwnedView):
         if len(pages) > 1:
             self.add_button("◀", self._step(-1), row=2, disabled=self.idx == 0)
             label = f"{self.idx + 1} / {len(pages)}"
-            if self.section == "summary":
-                label = "📷 " + label
             self.add_button(label, self._noop, row=2, disabled=True)
             self.add_button("▶", self._step(1), row=2, disabled=self.idx >= len(pages) - 1)
         if self.back:
@@ -371,7 +368,7 @@ class SearchView(OwnedView):
         lines = [f"`{r['frn']}` **{esc(r['make'] or '')} {esc(r['model'] or '')}**"
                  f" · {r['type'] or ''} · {r['action'] or ''} · *{r['legal_classification'] or '?'}*"
                  + (" ⚠ removed" if r["removed"] else "")
-                 + (f" 📷{n}" if (n := store.count(r["frn"])) else "")
+                 + (f" · {n} image{'s' * (n != 1)}" if (n := store.count(r["frn"])) else "")
                  for r in self.page]
         count = f"{len(self.results)}{'+' if self.truncated else ''} results"
         e = discord.Embed(title=clip(self.title, 256), description="\n".join(lines) or "*No results*",
@@ -417,6 +414,8 @@ class SearchView(OwnedView):
 
 
 class PagedView(OwnedView):
+    PAGER_ROW = 0
+
     def __init__(self, embeds: list[discord.Embed], owner_id: int):
         super().__init__(owner_id)
         self.embeds, self.idx = embeds, 0
@@ -426,12 +425,17 @@ class PagedView(OwnedView):
     def embed(self) -> discord.Embed:
         return self.embeds[self.idx]
 
+    def add_controls(self) -> None:
+        pass
+
     def rebuild(self) -> None:
         self.clear_items()
+        self.add_controls()
         if len(self.embeds) > 1:
-            self.add_button("◀", self._step(-1), row=0, disabled=self.idx == 0)
-            self.add_button(f"{self.idx + 1} / {len(self.embeds)}", self._noop, row=0, disabled=True)
-            self.add_button("▶", self._step(1), row=0, disabled=self.idx >= len(self.embeds) - 1)
+            r = self.PAGER_ROW
+            self.add_button("◀", self._step(-1), row=r, disabled=self.idx == 0)
+            self.add_button(f"{self.idx + 1} / {len(self.embeds)}", self._noop, row=r, disabled=True)
+            self.add_button("▶", self._step(1), row=r, disabled=self.idx >= len(self.embeds) - 1)
 
     def _step(self, delta: int):
         async def cb(interaction: discord.Interaction):
@@ -442,6 +446,89 @@ class PagedView(OwnedView):
 
     async def _noop(self, interaction: discord.Interaction):
         await interaction.response.defer()
+
+
+FIELD_LABELS = {"cross_refs": "Cross-references", "serial_numbering": "Serial numbering",
+                "legal_classification": "Legal classification"}
+ENTRIES_RE = re.compile(r"(\d+) entries( \(content changed\))?")
+
+
+def field_label(field: str) -> str:
+    return FIELD_LABELS.get(field, field.replace("_", " ").capitalize())
+
+
+def change_detail(field: str | None, old: str | None, new: str | None, width: int = 120) -> list[str]:
+    """Readable lines describing one modified field (without the FRN / field header)."""
+    old, new = old or "", new or ""
+    mo, mn = ENTRIES_RE.fullmatch(old), ENTRIES_RE.fullmatch(new)
+    if mo and mn:  # list fields only store a count, e.g. "7 entries" -> "7 entries (content changed)"
+        a, b = int(mo[1]), int(mn[1])
+        return [f"{a:,} entries, contents changed" if a == b else f"{a:,} → {b:,} entries"]
+    if "; " in old or "; " in new or field == "calibres":  # "; "-separated list: show only what differs
+        before = [x for x in old.split("; ") if x]
+        after = [x for x in new.split("; ") if x]
+        gone = [x for x in before if x not in after]
+        came = [x for x in after if x not in before]
+        out = []
+        for sign, items in (("+", came), ("−", gone)):
+            out += [f"{sign} {esc(clip(x, width))}" for x in items[:3]]
+            if len(items) > 3:
+                out.append(f"{sign} *…and {len(items) - 3} more*")
+        return out or ["*order changed*"]
+    return [f"{esc(clip(old, width)) or '*(blank)*'} → {esc(clip(new, width)) or '*(blank)*'}"]
+
+
+def change_line(c: dict) -> str:
+    s = f"`{c['frn']}` **{c['kind']}** {esc(clip((c['make'] or '') + ' ' + (c['model'] or ''), 60))}"
+    if c["field"]:
+        s += f" · {field_label(c['field'])}"
+    if c["kind"] == "modified" and (c["old_value"] or c["new_value"]):
+        s += "".join(f"\n> {d}" for d in change_detail(c["field"], c["old_value"], c["new_value"]))
+    return s
+
+
+class ChangesView(PagedView):
+    """A report's changes, with a button per kind (added / modified / removed / restored)."""
+
+    KINDS = ("added", "modified", "removed", "restored")
+    PAGER_ROW = 1
+
+    def __init__(self, rep: dict, rows: list[dict], owner_id: int, kind: str | None = None):
+        self.rep, self.rows, self.kind = rep, rows, kind
+        super().__init__(self.make_pages(), owner_id)
+
+    def make_pages(self) -> list[discord.Embed]:
+        lines = [change_line(c) for c in self.rows if self.kind in (None, c["kind"])]
+        if not self.rows:
+            lines = ["*No changes recorded.* The first import is the baseline."]
+        elif not lines:
+            lines = [f"*Nothing {self.kind} in this report.*"]
+        title = f"Changes in report {self.rep['valid_as_of']}"
+        if self.kind:
+            title += f" · {self.kind}"
+        rep = self.rep
+        footer = (f"added {rep['added']} · modified {rep['modified']} · removed {rep['removed']}"
+                  f" · restored {rep['restored']} FRNs · imported {rep['imported_at'] or '?'} UTC")
+        pages = []
+        for p in paginate(lines, max_lines=25):
+            e = discord.Embed(title=title, description=p, color=0x8E44AD)
+            e.set_footer(text=footer)
+            pages.append(e)
+        return pages
+
+    def add_controls(self) -> None:
+        for k in (None, *self.KINDS):
+            label = "All" if k is None else f"{k.capitalize()} ({self.rep[k]:,})"
+            style = discord.ButtonStyle.primary if k == self.kind else discord.ButtonStyle.secondary
+            self.add_button(label, self._pick(k), row=0, style=style)
+
+    def _pick(self, kind: str | None):
+        async def cb(interaction: discord.Interaction):
+            self.kind, self.idx = kind, 0
+            self.embeds = self.make_pages()
+            self.rebuild()
+            await self.render(interaction)
+        return cb
 
 
 async def send_view(interaction: discord.Interaction, view: OwnedView, ephemeral: bool = False,
@@ -517,10 +604,14 @@ class FrtBot(discord.Client):
         ch = self.get_channel(ANNOUNCE_CHANNEL) or await self.fetch_channel(ANNOUNCE_CHANNEL)
         rep, changes = await asyncio.to_thread(db.changes)
         e = discord.Embed(title="FRT database updated", description=f"```\n{clip(text, 3900)}\n```", color=0x2ECC71)
-        if rep and changes:
-            sample = "\n".join(f"`{c['frn']}` {c['kind']} {esc(c['make'] or '')} {esc(c['model'] or '')}"
-                               f"{' · ' + c['field'] if c['field'] else ''}" for c in changes[:15])
-            e.add_field(name=f"Changes in {rep['valid_as_of']} (first 15, see /changes)",
+        for kind in ChangesView.KINDS if rep else ():
+            rows = [c for c in changes if c["kind"] == kind]
+            if not rows:
+                continue
+            sample = "\n".join(f"`{c['frn']}` {esc(c['make'] or '')} {esc(c['model'] or '')}"
+                               f"{' · ' + c['field'] if c['field'] else ''}" for c in rows[:8])
+            more = f" (first 8 of {len(rows):,} rows, see /changes)" if len(rows) > 8 else ""
+            e.add_field(name=f"{kind.capitalize()}: {rep[kind]:,} FRNs{more}",
                         value=clip(sample, 1024), inline=False)
         await ch.send(embed=e)
 
@@ -680,29 +771,11 @@ async def changes_cmd(interaction: discord.Interaction, report: str | None = Non
                       kind: app_commands.Choice[str] | None = None):
     if not await need_db(interaction):
         return
-    rep, rows = await asyncio.to_thread(db.changes, report, kind.value if kind else None)
+    rep, rows = await asyncio.to_thread(db.changes, report)
     if not rep:
         await interaction.response.send_message("No such report.", ephemeral=True)
         return
-    lines = []
-    for c in rows:
-        s = f"`{c['frn']}` **{c['kind']}** {esc(clip((c['make'] or '') + ' ' + (c['model'] or ''), 60))}"
-        if c["field"]:
-            s += f" · {c['field']}"
-        if c["kind"] == "modified" and (c["old_value"] or c["new_value"]):
-            s += f": {esc(clip(c['old_value'], 120))} → {esc(clip(c['new_value'], 120))}"
-        lines.append(s)
-    if not lines:
-        lines = ["*No changes recorded.* The first import is the baseline."]
-    title = f"Changes in report {rep['valid_as_of']}"
-    counts = (f"added {rep['added']} · modified {rep['modified']} · removed {rep['removed']}"
-              f" · restored {rep['restored']}")
-    embeds = []
-    for p in paginate(lines, max_lines=25):
-        e = discord.Embed(title=title, description=p, color=0x8E44AD)
-        e.set_footer(text=counts)
-        embeds.append(e)
-    await send_view(interaction, PagedView(embeds, interaction.user.id))
+    await send_view(interaction, ChangesView(rep, rows, interaction.user.id, kind.value if kind else None))
 
 
 @bot.tree.command(name="reports", description="List imported FRT reports")
@@ -733,7 +806,7 @@ async def stats_cmd(interaction: discord.Interaction):
     e.add_field(name="By classification", value="\n".join(f"{n:,} · {esc(c)}" for c, n in s["by_class"]) or "—")
     e.add_field(name="By type", value="\n".join(f"{n:,} · {esc(t)}" for t, n in s["by_type"]) or "—")
     pct = f" ({with_images / s['active']:.1%})" if s["active"] else ""
-    e.add_field(name="📷 Images", inline=False,
+    e.add_field(name="Images", inline=False,
                 value=f"**{with_images:,}** firearms with images{pct} · {n_images:,} images total")
     e.set_footer(text=DISCLAIMER)
     await interaction.response.send_message(embed=e)
@@ -789,6 +862,12 @@ async def import_cmd(interaction: discord.Interaction, file: str | None = None, 
     status = "✅ Import finished" if rc == 0 else "❌ Import failed"
     await msg.edit(content=f"{status}: `{target.name}`\n```\n{clip(text, 1800)}\n```")
     if rc == 0 and "skipping" not in text:
+        try:
+            rep, rows = await asyncio.to_thread(db.changes)
+            if rep:
+                await send_view(interaction, ChangesView(rep, rows, interaction.user.id))
+        except Exception:
+            log.exception("could not show changes for %s", target.name)
         try:
             await bot.announce(text)
         except Exception:

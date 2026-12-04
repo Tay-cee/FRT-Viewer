@@ -24,6 +24,8 @@ echo "ok   wrapped rows starting with digits"
 
 DB="$OUT/test.db"
 "$FRT" --db "$DB" import fixture.txt | grep -q "2 records (initial import)" || fail "baseline import"
+added() { "$FRT" --db "$DB" show "$1" | grep "Added to database"; }
+ADDED1=$(added 900001) && ADDED2=$(added 900002) || fail "added-to-database date missing"
 echo "ok   baseline import"
 
 "$FRT" --db "$DB" import fixture.txt | grep -q "already imported" || fail "duplicate not skipped"
@@ -41,6 +43,12 @@ echo "ok   update: modified + removed"
 sed -e 's#2030/01/15#2031/01/01#' fixture.txt > "$OUT/v3.txt"
 "$FRT" --db "$DB" import "$OUT/v3.txt" | grep -q "restored 1" || fail "restore"
 echo "ok   older refused, restore"
+
+"$FRT" --db "$DB" import --force fixture.txt | grep -q "report #1: 2 records" || fail "--force re-import of an older, already imported report"
+echo "ok   --force re-import with newer report present"
+[ "$(added 900001)" = "$ADDED1" ] && [ "$(added 900002)" = "$ADDED2" ] ||
+  fail "added-to-database date changed by a later import"
+echo "ok   added-to-database date kept across imports"
 
 "$FRT" --db "$DB" search acme t-1 2>/dev/null | grep -q 900002 || fail "search"
 echo "ok   search"

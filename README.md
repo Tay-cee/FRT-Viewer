@@ -75,6 +75,10 @@ to use a different one.
     section. Calibre-table changes keep the old and new table as text.
   - **removed**: FRN missing from the new report. The row stays, with `removed = 1`.
   - **restored**: a removed FRN that shows up again
+- Every FRN records when it was first added to the database (`added_at`, shown by
+  `frt show` and on the bot's Summary page). Later imports never change it, even if the FRN
+  is removed and restored. Databases made before this column existed get it on the next run of
+  `frt`, set to the import time of the report each FRN first appeared in.
 - The first import is the baseline, so it doesn't log a change for every record.
 - Each import runs in one transaction. If parsing fails, or the new report has fewer than
   half the records already in the database (which suggests a truncated PDF), nothing is
@@ -101,9 +105,9 @@ directly and runs `./frt import` when a report needs importing.
 |---|---|
 | `/frn query:` | Opens a record. Suggestions appear as you type an FRN, make, model or alias. Buttons switch between Summary (with any images), Calibres, Notes, Cross-refs, AKA/Importers and History. A drop-down on the Cross-refs page opens a linked FRN. |
 | `/search text: make: manufacturer: calibre: classification: type:` | Paged results. `make`, `manufacturer` and `calibre` suggest values (with record counts) as you type. A drop-down on the results opens a record (and a button to go back to the results). |
-| `/changes report: kind:` | What a report added, modified, removed or restored. |
+| `/changes report: kind:` | What a report added, modified, removed or restored. Buttons switch between All, Added, Modified, Removed and Restored. Modified entries show each changed field as old → new. |
 | `/reports`, `/stats` | Imported reports and database totals, including how many firearms have images. |
-| `/import file: force:` | Admins only. Imports a PDF from `frt-report/` (newest by default) and shows progress. |
+| `/import file: force:` | Admins only. Imports a PDF from `frt-report/` (newest by default), shows progress, and then opens the new report's changes (same view as `/changes`). |
 
 `calibre:` matches each calibre a firearm is listed with, including the parts of a combination gun ("308 WIN" finds `22 HORNET/308 WIN`). Text you type without picking a suggestion matches any calibre containing it.
 
@@ -112,9 +116,9 @@ directly and runs `./frt import` when a report needs importing.
 ### Images
 
 Each FRN can have pictures. They appear on the record's **Summary** page, with the caption and
-who added it. If there are several, the ◀ 📷 ▶ buttons on the Summary page flip through them.
-Search results with pictures get a 📷 marker.
-A record without pictures shows a "📷 No image yet" note on its Summary, asking anyone who has
+the date it was added. If there are several, the ◀ ▶ buttons on the Summary page flip through them.
+Search results with pictures show how many they have (e.g. "· 2 images").
+A record without pictures shows a "No image yet" note on its Summary, asking anyone who has
 a photo to add one.
 
 | command | |
@@ -142,14 +146,14 @@ their FRN through every update.
 
 Put the new PDF in `frt-report/`, then either run `/import`, or set `FRT_AUTO_IMPORT=1` and
 the bot imports any new PDF that has sat untouched for 2 minutes (it checks every
-`FRT_WATCH_MINUTES`). If `FRT_ANNOUNCE_CHANNEL_ID` is set, the result and the first changes
-are posted in that channel. The `./frt` command-line tool still works alongside the bot.
+`FRT_WATCH_MINUTES`). If `FRT_ANNOUNCE_CHANNEL_ID` is set, the result is posted in that
+channel with the first few added, modified, removed and restored FRNs. The `./frt` command-line tool still works alongside the bot.
 
 ## Schema (main tables)
 
 | table        | contents |
 |--------------|----------|
-| `firearms`   | one row per FRN: make, model, manufacturer, level, type, action, country, serial_numbering, legal_classification, report bookkeeping, `removed` flag |
+| `firearms`   | one row per FRN: make, model, manufacturer, level, type, action, country, serial_numbering, legal_classification, report bookkeeping, `removed` flag, `added_at` (UTC time the FRN was first imported) |
 | `calibres`   | calibre/shots/barrel rows: `sub` (the "- n" number), calibre, shots, barrel_mm, legal_classification, legal_authority, level, barrel_type_code |
 | `notes`      | one row per bullet: category (Make, Model, Serial Number, …), text |
 | `cross_refs` | ref_frn, make, model, manufacturer, type, action |

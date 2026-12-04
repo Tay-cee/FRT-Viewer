@@ -25,6 +25,7 @@ class Record:
     last_report: str | None
     changed_report: str | None
     pdf_page: int | None
+    added_at: str | None = None
     calibres: list[dict] = field(default_factory=list)
     notes: list[dict] = field(default_factory=list)
     xrefs: list[dict] = field(default_factory=list)
@@ -101,6 +102,7 @@ class FrtDB:
                 removed=bool(r["removed"]),
                 first_report=r["first_v"], last_report=r["last_v"], changed_report=r["changed_v"],
                 pdf_page=r["pdf_page"],
+                added_at=r["added_at"] if "added_at" in r.keys() else None,
             )
             q = lambda sql: [dict(x) for x in c.execute(sql, (frn,))]
             rec.calibres = q("SELECT * FROM calibres WHERE frn=? ORDER BY rowid")

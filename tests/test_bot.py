@@ -82,6 +82,27 @@ async def main():
                 pages += 1
         view.stop()
 
+    assert B.db.record(900001).added_at and "Added to database" in [f.name for f in B.summary_pages(B.db.record(900001))[0].fields]
+    rep = dict(id=2, valid_as_of="2030/07/01", added=1, modified=1, removed=1, restored=0, imported_at="2030-07-02 00:00:00")
+    rows = [dict(frn=900003, kind="added", field=None, old_value=None, new_value=None, make="Acme", model="New"),
+            dict(frn=900002, kind="modified", field="legal_classification", old_value="Prohibited",
+                 new_value="Restricted", make="Acme", model="T-1 Pistol"),
+            dict(frn=900001, kind="removed", field=None, old_value=None, new_value=None, make="Acme", model="T-1")]
+    cv = B.ChangesView(rep, rows * 30, owner_id=1)
+    check_embed(cv.embed, "changes")
+    check_view(cv, "changes")
+    assert len(cv.embeds) > 1 and "900003" in cv.embed.description
+    cv.kind = "modified"; cv.embeds = cv.make_pages(); cv.rebuild()
+    assert "Prohibited → Restricted" in cv.embed.description and "900003" not in cv.embed.description
+    assert B.change_detail("calibres", "#1 A | 1 shots", "#1 A | 1 shots; #2 B | 2 shots") == ["+ \\#2 B \\| 2 shots"]
+    assert B.change_detail("aliases", "13 entries", "14 entries (content changed)") == ["13 → 14 entries"]
+    assert B.change_detail("notes", "8 entries", "8 entries (content changed)") == ["8 entries, contents changed"]
+    cv.kind = "restored"; cv.embeds = cv.make_pages(); cv.rebuild()
+    assert "Nothing restored" in cv.embed.description
+    cv.stop()
+    base_rep, base_rows = B.db.changes()
+    assert "baseline" in B.ChangesView(base_rep, base_rows, owner_id=1).embed.description
+
     res = B.db.search(["acme"])
     assert {r["frn"] for r in res} == {900001, 900002}, res
     v = B.RecordView(B.db.record(900001), owner_id=1)
@@ -95,7 +116,7 @@ async def main():
     sv = B.SearchView("acme", res, owner_id=1, truncated=False)
     check_embed(sv.embed, "search")
     check_view(sv, "search")
-    assert "📷1" in sv.embed.description
+    assert "1 image" in sv.embed.description
     assert B.db.suggest("9000")[0]["frn"] == 900001
     assert {r["frn"] for r in B.db.search([], make="acme test arms")} == {900001, 900002}
     assert [r["frn"] for r in B.db.search([], make="Acme", type_="Rifle")] == [900001]
