@@ -241,7 +241,7 @@ static int cmd_show(sqlite3 *db, int argc, char **argv)
     sqlite3_prepare_v2(db,
         "SELECT f.make, f.model, f.manufacturer, f.level, f.type, f.action, f.country,"
         " f.serial_numbering, f.legal_classification, f.removed, a.valid_as_of, b.valid_as_of,"
-        " c.valid_as_of, f.pdf_page FROM firearms f"
+        " c.valid_as_of, f.pdf_page, f.added_at FROM firearms f"
         " LEFT JOIN reports a ON a.id = f.first_report"
         " LEFT JOIN reports b ON b.id = f.last_report"
         " LEFT JOIN reports c ON c.id = f.changed_report WHERE f.frn = ?", -1, &s, NULL);
@@ -257,6 +257,7 @@ static int cmd_show(sqlite3 *db, int argc, char **argv)
     for (int i = 0; i < 9; i++) printf("  %-22s %s\n", labels[i], col(s, i));
     printf("  %-22s first %s, last %s, changed %s (page %d)\n", "Reports",
            col(s, 10), col(s, 11), col(s, 12), sqlite3_column_int(s, 13));
+    if (*col(s, 14)) printf("  %-22s %s UTC\n", "Added to database", col(s, 14));
     sqlite3_finalize(s);
 
     printf("\nCalibre, Shots and Barrel Length\n");

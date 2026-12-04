@@ -7,6 +7,7 @@ compile_commands.json
 # data: the RCMP report is large and RCMP copyright, the database is generated from it
 frt-report/*
 !frt-report/.gitkeep
+/old-reports/
 *.pdf
 *.db
 *.db-wal

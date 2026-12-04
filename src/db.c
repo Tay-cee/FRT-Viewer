@@ -25,7 +25,8 @@ static const char *SCHEMA =
     "  last_report INTEGER REFERENCES reports(id),"
     "  changed_report INTEGER REFERENCES reports(id),"
     "  removed INTEGER NOT NULL DEFAULT 0,"
-    "  pdf_page INTEGER);"
+    "  pdf_page INTEGER,"
+    "  added_at TEXT);"
     "CREATE TABLE IF NOT EXISTS calibres("
     "  frn INTEGER NOT NULL REFERENCES firearms(frn) ON DELETE CASCADE, sub INTEGER,"
     "  calibre TEXT, shots TEXT, barrel_mm TEXT, legal_classification TEXT,"
@@ -89,6 +90,20 @@ sqlite3 *db_open(const char *path)
     }
     sqlite3_busy_timeout(db, 5000);
     if (db_exec(db, "PRAGMA journal_mode = WAL;") || db_exec(db, SCHEMA)) {
+        sqlite3_close(db);
+        return NULL;
+    }
+    /* Databases made before firearms.added_at existed: add it, and date each FRN by the
+       import of the report it first appeared in. */
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT added_at FROM firearms LIMIT 0", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_finalize(st);
+    } else if (db_exec(db, "BEGIN;"
+                           "ALTER TABLE firearms ADD COLUMN added_at TEXT;"
+                           "UPDATE firearms SET added_at ="
+                           " (SELECT imported_at FROM reports WHERE id = firearms.first_report);"
+                           "COMMIT;")) {
+        db_exec(db, "ROLLBACK");
         sqlite3_close(db);
         return NULL;
     }
@@ -169,8 +184,9 @@ Importer *importer_new(sqlite3 *db, sqlite3_int64 report_id, int baseline)
         "INSERT INTO firearms(frn, make, model, manufacturer, level, type, action, country,"
         " serial_numbering, legal_classification, h_summary, h_calibres, h_notes, h_cross_refs,"
         " h_aliases, h_year_dates, h_importers, first_report, last_report, changed_report,"
-        " removed, pdf_page)"
-        " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?18,?18,0,?19)"
+        " removed, pdf_page, added_at)"
+        " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?18,?18,0,?19,"
+        "        datetime('now'))"
         " ON CONFLICT(frn) DO UPDATE SET make=excluded.make, model=excluded.model,"
         " manufacturer=excluded.manufacturer, level=excluded.level, type=excluded.type,"
         " action=excluded.action, country=excluded.country,"
